@@ -1,285 +1,258 @@
 #!/usr/bin/env python3
-"""Draw entry.png: a newspaper front page summing up the world news of
-Thursday 3 December 2026. All artwork is drawn with Pillow shapes and text;
-no downloaded images or external assets. Deterministic: same input, same bytes.
+"""Draw the 3 December 2026 front page and save it as entry.png.
 
-Facts checked against reporting of 2-3 Dec 2026 (Copernicus/AFP, CNN, AP,
-Reuters, Yonhap, BBC, Times of India): November 2026 the first month above
-2C (2.05C vs 1850-1900; old record Dec 2023, 1.78C; 15 days above 2C, 28 Nov
-2.30C); Senate passes Epstein Files Transparency Act II by unanimous
-consent, House 419-4; Trump clears Syria for US military aid (determination
-dated 20 Nov, published 2 Dec); Kim ends first state visit to China in 44
-years; UK to pare back jury trials (backlog ~80,000); Lok Sabha passes
-delimitation bills 363-166 (550 to 850 seats, 33% women's quota); 224 dead
-in the Mauritania migrant boat sinking (395 aboard, 171 survived).
-Markets are Wednesday 2 Dec closes, labelled (WED)."""
+A single 1024x1024 newspaper page: masthead, lead climate story with a
+small bar chart, six further stories, an in-brief column and a markets
+strip. Everything is drawn with Pillow; no outside images or fonts beyond
+the system DejaVu faces are used.
+"""
 
-import math
-
+import os
 from PIL import Image, ImageDraw, ImageFont
 
-W, H = 1024, 1024
-PAPER = (247, 243, 232)
-INK = (18, 18, 18)
-RED = (178, 34, 28)
-BLUE = (28, 68, 128)
-TEAL = (14, 110, 110)
-GOLD = (176, 132, 30)
-GREY = (96, 92, 84)
-LIGHT = (233, 227, 212)
-DARKBAND = (24, 24, 28)
+PAGE = 1024
+MARGIN = 42
+CONTENT = PAGE - 2 * MARGIN
+
+PAPER = (248, 244, 234)
+INK = (26, 26, 26)
+FADED = (92, 88, 80)
+RULE = (26, 26, 26)
+ACCENT = (140, 47, 27)
+BAR_GREY = (150, 146, 136)
+BAND = (24, 32, 48)
 
 SERIF = "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf"
-SERIF_B = "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf"
+SERIF_BOLD = "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf"
 SANS = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
-SANS_B = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+SANS_BOLD = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 
 
 def font(path, size):
-    return ImageFont.truetype(path, size)
+    """Load a TrueType face, falling back to Pillow's built-in font."""
+    try:
+        return ImageFont.truetype(path, size)
+    except (OSError, IOError):
+        return ImageFont.load_default()
 
 
-def wrap(d, text, f, max_w):
-    """Greedy word wrap; returns the lines that fit max_w."""
-    lines, cur = [], ""
-    for word in text.split():
-        trial = f"{cur} {word}".strip()
-        if d.textlength(trial, font=f) <= max_w:
-            cur = trial
-        else:
-            if cur:
-                lines.append(cur)
-            cur = word
-    if cur:
-        lines.append(cur)
+def wrap(draw, text, face, width):
+    """Split text into lines that fit inside width pixels."""
+    lines = []
+    for chunk in text.split("\n"):
+        words = chunk.split()
+        if not words:
+            lines.append("")
+            continue
+        current = words[0]
+        for word in words[1:]:
+            trial = current + " " + word
+            if draw.textlength(trial, font=face) <= width:
+                current = trial
+            else:
+                lines.append(current)
+                current = word
+        lines.append(current)
     return lines
 
 
-def para(d, x, y, text, f, max_w, leading, color=INK):
-    """Draw a wrapped paragraph; return the y after the last line."""
-    for line in wrap(d, text, f, max_w):
-        d.text((x, y), line, font=f, fill=color)
+def para(draw, x, y, text, face, width, leading):
+    """Draw a wrapped paragraph; return the y just below its last line."""
+    for line in wrap(draw, text, face, width):
+        draw.text((x, y), line, font=face, fill=INK)
         y += leading
     return y
 
 
-def rule(d, x0, y, x1, width=2, color=INK):
-    d.line([(x0, y), (x1, y)], fill=color, width=width)
+def rule(draw, x0, x1, y, weight=2):
+    draw.line([(x0, y), (x1, y)], fill=RULE, width=weight)
 
 
-def kicker(d, x, y, label, color=RED):
-    f = font(SANS_B, 15)
-    d.text((x, y), label, font=f, fill=color)
-    return y + 21
+def masthead(draw):
+    """Title, dateline and the double rule underneath."""
+    draw.rectangle([14, 14, PAGE - 15, PAGE - 15], outline=INK, width=3)
+    rule(draw, MARGIN, PAGE - MARGIN, 30, 3)
+    title = font(SERIF_BOLD, 56)
+    draw.text((PAGE // 2, 44), "THE WORLD IN ONE PAGE",
+              font=title, fill=INK, anchor="ma")
+    date = font(SERIF, 20)
+    draw.text((PAGE // 2, 108), "Thursday, 3 December 2026",
+              font=date, fill=INK, anchor="ma")
+    rule(draw, MARGIN, PAGE - MARGIN, 138, 2)
+    rule(draw, MARGIN, PAGE - MARGIN, 143, 1)
 
 
-def headline(d, x, y, text, size, max_w, color=INK, leading=None):
-    f = font(SERIF_B, size)
-    lead = leading or int(size * 1.12)
-    for line in wrap(d, text, f, max_w):
-        d.text((x, y), line, font=f, fill=color)
-        y += lead
-    return y
+def lead(draw):
+    """Headline across the page, then body left and chart right."""
+    kicker = font(SANS_BOLD, 15)
+    draw.text((MARGIN, 152), "LEAD STORY  ·  CLIMATE",
+              font=kicker, fill=ACCENT)
+    head = font(SERIF_BOLD, 40)
+    draw.text((MARGIN, 172), "NOVEMBER: THE FIRST MONTH",
+              font=head, fill=INK)
+    draw.text((MARGIN, 216), "ABOVE 2°C",
+              font=head, fill=ACCENT)
+    body = (
+        "November 2026 averaged 2.05\u00b0C above the 1850\u20131900 average, "
+        "Copernicus data show \u2014 the first month ever measured above "
+        "2\u00b0C, beating December 2023's 1.78\u00b0C by 0.27\u00b0C. Fifteen days "
+        "topped 2\u00b0C; 28 November, at 2.30\u00b0C, was the hottest day on "
+        "record. A record-strong El Ni\u00f1o helped drive the heat."
+    )
+    body_face = font(SERIF, 18)
+    para(draw, MARGIN, 272, body, body_face, 578, 25)
+    caption = font(SANS, 13)
+    draw.text((MARGIN, 428),
+              "Source: Copernicus Climate Change Service.",
+              font=caption, fill=FADED)
+    chart(draw, 648, 272, 334, 180)
 
 
-def story_box(d, x, y, w, h, tag, head, body, motif):
-    """One boxed story: kicker, headline, body, small drawn motif at right."""
-    d.rectangle([x, y, x + w, y + h], outline=INK, width=1)
-    pad = 12
-    tx, ty = x + pad, y + 10
-    ty = kicker(d, tx, ty, tag)
-    motif(d, x + w - 52, y + 8)
-    ty = headline(d, tx, ty, head, 21, w - 2 * pad - 46)
-    para(d, tx, ty + 2, body, font(SANS, 14), w - 2 * pad, 18)
+def chart(draw, x, y, width, height):
+    """Bar chart of the three warmest monthly anomalies."""
+    draw.rectangle([x, y, x + width, y + height], outline=INK, width=2)
+    title = font(SANS_BOLD, 13)
+    draw.text((x + width // 2, y + 10), "WARMEST MONTHS ON RECORD",
+              font=title, fill=INK, anchor="ma")
+    sub = font(SANS, 12)
+    draw.text((x + width // 2, y + 30), "Anomaly vs 1850\u20131900, \u00b0C",
+              font=sub, fill=FADED, anchor="ma")
+    base = y + height - 38
+    top = y + 70
+    scale = (base - top) / 2.4
+    limit_y = base - int(2.0 * scale)
+    # Legend row: a dashed sample plus its meaning, kept clear of the bars.
+    for dx in range(0, 28, 8):
+        draw.line([(x + 52 + dx, y + 54), (x + 52 + dx + 5, y + 54)],
+                  fill=ACCENT, width=2)
+    legend = font(SANS, 12)
+    draw.text((x + 88, y + 46), "dashed line = 2.0\u00b0C Paris limit",
+              font=legend, fill=ACCENT)
+    # Paris-limit line, dashed.
+    for dx in range(0, width - 20, 12):
+        draw.line([(x + 10 + dx, limit_y), (x + 10 + dx + 7, limit_y)],
+                  fill=ACCENT, width=2)
+    entries = [("Dec 2023", 1.78, BAR_GREY),
+               ("Oct 2026", 1.75, BAR_GREY),
+               ("Nov 2026", 2.05, ACCENT)]
+    slot = width // 3
+    bar_w = 58
+    for i, (name, value, colour) in enumerate(entries):
+        cx = x + slot * i + slot // 2
+        bar_h = int(value * scale)
+        draw.rectangle([cx - bar_w // 2, base - bar_h,
+                        cx + bar_w // 2, base], fill=colour)
+        # Value inside the top of its bar, clear of the limit line.
+        val = font(SANS_BOLD, 13)
+        val_fill = (248, 244, 234) if colour == ACCENT else INK
+        draw.text((cx, base - bar_h + 6), "%.2f" % value,
+                  font=val, fill=val_fill, anchor="ma")
+        name_face = font(SANS, 12)
+        draw.text((cx, base + 6), name, font=name_face, fill=INK,
+                  anchor="ma")
+    rule(draw, x + 10, x + width - 10, base, 2)
 
 
-def motif_files(d, x, y):
-    """A folder of files (Epstein records)."""
-    d.rectangle([x + 4, y + 12, x + 36, y + 36], outline=INK, width=2)
-    d.polygon([(x + 4, y + 12), (x + 14, y + 4), (x + 24, y + 4), (x + 24, y + 12)], outline=INK)
-    for i in range(3):
-        d.line([(x + 9, y + 18 + i * 6), (x + 31, y + 18 + i * 6)], fill=INK, width=1)
+def stories(draw):
+    """Six further stories in two columns and three rows."""
+    head = font(SANS_BOLD, 15)
+    draw.text((MARGIN, 470), "MORE OF THE DAY",
+              font=head, fill=INK)
+    rule(draw, MARGIN, PAGE - MARGIN, 492, 2)
+    items = [
+        ("EPSTEIN FILES BILL PASSES SENATE",
+         "A day after the House voted 419\u20134, the Senate passed the "
+         "Epstein Files Transparency Act II unanimously, sending the "
+         "bill to President Trump."),
+        ("US OPENS MILITARY AID TO SYRIA",
+         "Washington has opened military assistance to Syria under a "
+         "presidential determination dated 20 November, published on "
+         "Wednesday."),
+        ("KIM ENDS FIRST CHINA STATE VISIT IN 44 YEARS",
+         "Kim Jong Un ended the first state visit to China by a North "
+         "Korean leader in 44 years, after talks and tea with "
+         "Xi Jinping."),
+        ("BRITAIN TO PARE BACK JURY TRIALS",
+         "Britain plans to pare back jury trials to clear a backlog of "
+         "about 80,000 cases waiting to be heard."),
+        ("INDIA VOTES TO EXPAND PARLIAMENT",
+         "The Lok Sabha passed delimitation bills 363\u2013166, lifting "
+         "seats from 550 to 850, with a 33% quota for women."),
+        ("224 DEAD AS MIGRANT BOAT SINKS",
+         "A migrant boat sank off Mauritania with 395 people aboard. "
+         "Only 171 survived; 224 died."),
+    ]
+    col_w = (CONTENT - 24) // 2
+    row_h = 94
+    title_face = font(SANS_BOLD, 16)
+    body_face = font(SERIF, 14)
+    for index, (headline, body) in enumerate(items):
+        col = index % 2
+        row = index // 2
+        x = MARGIN + col * (col_w + 24)
+        y = 506 + row * row_h
+        # Shorten the one headline that would spill past its column.
+        while draw.textlength(headline, font=title_face) > col_w:
+            headline = headline.rsplit(" ", 1)[0]
+        draw.text((x, y), headline, font=title_face, fill=INK)
+        para(draw, x, y + 24, body, body_face, col_w, 19)
 
 
-def motif_crescent(d, x, y):
-    """Crescent and star (Syria)."""
-    d.ellipse([x + 6, y + 6, x + 34, y + 34], fill=TEAL)
-    d.ellipse([x + 13, y + 6, x + 41, y + 34], fill=PAPER)
-    d.ellipse([x + 17, y + 17, x + 23, y + 23], fill=RED)
+def briefs(draw):
+    """The in-brief list, five short items."""
+    head = font(SANS_BOLD, 15)
+    draw.text((MARGIN, 800), "IN BRIEF", font=head, fill=INK)
+    rule(draw, MARGIN, PAGE - MARGIN, 822, 2)
+    notes = [
+        "Steinmeier begins the first German state visit to Britain in 27 years.",
+        "US Supreme Court split over assault-weapons bans.",
+        "Oxford names \u201cslopaganda\u201d its Word of the Year.",
+        "More mine strikes reported near the Strait of Hormuz.",
+        "Nvidia chief grilled over chips in China.",
+    ]
+    face = font(SERIF, 14)
+    y = 832
+    for note in notes:
+        draw.text((MARGIN, y), "\u2022  " + note, font=face, fill=INK)
+        y += 20
 
 
-def motif_train(d, x, y):
-    """A locomotive (Kim's armoured train)."""
-    d.rectangle([x + 4, y + 14, x + 36, y + 32], fill=INK)
-    d.rectangle([x + 24, y + 6, x + 36, y + 14], fill=INK)
-    d.rectangle([x + 8, y + 18, x + 18, y + 25], fill=PAPER)
-    for cx in (x + 12, x + 22, x + 32):
-        d.ellipse([cx - 4, y + 32, cx + 4, y + 40], outline=INK, width=2)
-    d.line([(x, y + 40), (x + 40, y + 40)], fill=GREY, width=1)
-
-
-def motif_scales(d, x, y):
-    """Scales of justice (UK jury trials)."""
-    d.line([(x + 20, y + 4), (x + 20, y + 34)], fill=INK, width=2)
-    d.line([(x + 6, y + 10), (x + 34, y + 10)], fill=INK, width=2)
-    d.arc([x + 2, y + 10, x + 14, y + 22], 0, 180, fill=INK, width=2)
-    d.arc([x + 26, y + 10, x + 38, y + 22], 0, 180, fill=INK, width=2)
-    d.line([(x + 12, y + 34), (x + 28, y + 34)], fill=INK, width=2)
-
-
-def motif_dome(d, x, y):
-    """A domed parliament building (India)."""
-    d.arc([x + 10, y + 4, x + 30, y + 22], 180, 360, fill=INK, width=2)
-    d.line([(x + 20, y + 2), (x + 20, y + 6)], fill=INK, width=2)
-    d.rectangle([x + 6, y + 22, x + 34, y + 36], outline=INK, width=2)
-    for cx in (x + 12, x + 20, x + 28):
-        d.line([(cx, y + 25), (cx, y + 33)], fill=INK, width=2)
-
-
-def motif_boat(d, x, y):
-    """A small boat on waves (Mauritania)."""
-    d.polygon([(x + 4, y + 16), (x + 36, y + 16), (x + 30, y + 28), (x + 10, y + 28)], fill=INK)
-    d.line([(x + 20, y + 16), (x + 20, y + 4)], fill=INK, width=2)
-    d.polygon([(x + 20, y + 4), (x + 20, y + 14), (x + 30, y + 14)], fill=RED)
-    for wy in (y + 34, y + 39):
-        pts = []
-        for i in range(41):
-            pts.append((x + i, wy + (3 if i % 10 < 5 else -3)))
-        d.line(pts, fill=BLUE, width=1)
-
-
-def anomaly_chart(d, x, y, w):
-    """Bar chart of monthly global temperature anomalies (deg C vs 1850-1900)."""
-    f_title = font(SANS_B, 12)
-    d.text((x, y), "GLOBAL TEMPERATURE, °C ABOVE 1850–1900", font=f_title, fill=GREY)
-    base_y = y + 108
-    scale = 38  # px per degree C
-    # 2.0C threshold line
-    ty = base_y - int(2.0 * scale)
-    d.line([(x, ty), (x + w, ty)], fill=RED, width=2)
-    lab = "PARIS LIMIT 2.0°C"
-    d.text((x + w - d.textlength(lab, font=f_title), ty - 16), lab, font=f_title, fill=RED)
-    bars = [("DEC 2023", 1.78, BLUE), ("OCT 2026", 1.75, GREY), ("NOV 2026", 2.05, RED)]
-    bw, gap = 62, 26
-    bx = x + 8
-    for label, val, color in bars:
-        bh = int(val * scale)
-        d.rectangle([bx, base_y - bh, bx + bw, base_y], fill=color)
-        # value label inside the bar top, in white
-        f_num = font(SANS_B, 15)
-        num = f"{val:.2f}°"
-        d.text((bx + bw // 2 - d.textlength(num, font=f_num) // 2, base_y - bh + 6),
-               num, font=f_num, fill=(247, 243, 232))
-        f_lab = font(SANS_B, 12)
-        d.text((bx + bw // 2 - d.textlength(label, font=f_lab) // 2, base_y + 6),
-               label, font=f_lab, fill=INK)
-        bx += bw + gap
-    d.text((x, base_y + 26), "Nov 2026: first month ever above 2°C.",
-           font=font(SANS, 13), fill=INK)
-    d.text((x, base_y + 44), "28 Nov hit 2.30°C — the hottest day measured.",
-           font=font(SANS, 13), fill=INK)
+def markets(draw):
+    """Dark strip with Wednesday's closing prices."""
+    top = 936
+    draw.rectangle([MARGIN, top, PAGE - MARGIN, top + 40], fill=BAND)
+    text = (
+        "MARKETS \u00b7 WED 2 DEC   "
+        "S&P 500  7,401.26  \u22120.04%      "
+        "DOW  51,257.32  +0.63%  (7TH STRAIGHT GAIN)      "
+        "GOLD  $3,651.90  +1.43%      "
+        "BRENT  $95.33  +0.57%      "
+        "US 10-YR  5.08%"
+    )
+    # Shrink the strip until it fits inside the band.
+    size = 13
+    strip = font(SANS_BOLD, size)
+    while size > 9 and draw.textlength(text, font=strip) > CONTENT - 16:
+        size -= 1
+        strip = font(SANS_BOLD, size)
+    draw.text((PAGE // 2, top + 20), text, font=strip,
+              fill=(248, 244, 234), anchor="mm")
+    foot = font(SANS, 11)
+    draw.text((PAGE // 2, 994),
+              "All events 3 December 2026  ·  Market closes Wednesday 2 December 2026",
+              font=foot, fill=FADED, anchor="ma")
 
 
 def main():
-    img = Image.new("RGB", (W, H), PAPER)
-    d = ImageDraw.Draw(img)
-    M = 36  # margin
-    X1 = W - M
-
-    # ---- Masthead ----
-    d.text((M, 22), "THE WORLD IN ONE PAGE", font=font(SERIF_B, 58), fill=INK)
-    rule(d, M, 96, X1, 3)
-    d.text((M, 104), "THURSDAY, 3 DECEMBER 2026", font=font(SANS_B, 17), fill=RED)
-    d.text((X1 - 330, 104), "ONE DAY  •  ONE PAGE  •  THE WORLD", font=font(SANS_B, 15), fill=GREY)
-    rule(d, M, 130, X1, 1)
-
-    # ---- Lead story: the 2C month ----
-    ly = 142
-    kicker(d, M, ly, "CLIMATE  •  A FIRST IN RECORDED HISTORY")
-    y = headline(d, M, ly + 24, "NOVEMBER: THE FIRST MONTH ABOVE 2°C", 40, 952)
-    # anomaly chart, right column
-    chart_x, chart_w = 668, 284
-    anomaly_chart(d, chart_x, ly + 84, chart_w)
-    # lead body, left column
-    body = ("November 2026 was the first month on record with the global average "
-            "temperature more than 2°C above pre-industrial levels, data from the "
-            "EU's Copernicus service show: 2.05°C, beating the old record — "
-            "December 2023's 1.78°C — by 0.27°C. Fifteen days in the month topped "
-            "2°C, and 28 November reached 2.30°C, the hottest day ever measured. "
-            "A record-strong El Niño helped drive the heat.")
-    para(d, M, y + 4, body, font(SANS, 16), 610, 21)
-
-    rule(d, M, 412, X1, 2)
-
-    # ---- Story grid: 2 columns x 3 rows ----
-    gx, gy = M, 420
-    cw, ch, gap = 464, 146, 10
-    stories = [
-        ("UNITED STATES  •  EPSTEIN FILES", "EPSTEIN BILL GOES TO TRUMP",
-         "The Senate passed the Epstein Files Transparency Act II unanimously, "
-         "a day after the House voted 419-4. It lets survivors and state "
-         "attorneys sue the Justice Department for withheld files. Trump has "
-         "not said if he will sign.",
-         motif_files),
-        ("MIDDLE EAST  •  SYRIA", "US MILITARY AID FOR SYRIA",
-         "A presidential determination dated 20 November, published on "
-         "Wednesday, declares Syria eligible for US military aid, arms and "
-         "defence services — another step in normalising ties with Damascus. "
-         "It names no weapons and no sums.",
-         motif_crescent),
-        ("ASIA  •  CHINA – NORTH KOREA", "KIM ENDS CHINA STATE VISIT",
-         "Kim Jong Un ended his first state visit to China — the first by a "
-         "North Korean leader in 44 years — after talks and tea with Xi Jinping. "
-         "His train left Beijing for Tianjin ahead of his expected return home "
-         "on Thursday.",
-         motif_train),
-        ("BRITAIN  •  JUSTICE", "UK TO PARE BACK JURY TRIALS",
-         "Britain will cut jury trials to clear a backlog of about 80,000 "
-         "cases, the government announced: crimes likely to draw up to three "
-         "years in jail will be heard by a judge alone, and magistrates will "
-         "be able to jail for up to 18 months.",
-         motif_scales),
-        ("INDIA  •  PARLIAMENT", "INDIA EXPANDS PARLIAMENT",
-         "The Lok Sabha passed delimitation bills 363-166, raising its maximum "
-         "strength from 550 to 850 seats, every state's seats up 50% and shares "
-         "frozen until 2051 — clearing the way for a 33% women's quota. The "
-         "Rajya Sabha is next.",
-         motif_dome),
-        ("AFRICA  •  MIGRATION", "224 DEAD IN BOAT SINKING",
-         "At least 224 people died when a boat carrying 395 migrants from "
-         "Senegal to Spain's Canary Islands capsized off Mauritania near "
-         "Nouadhibou, officials said; 171 survived. It is one of the "
-         "deadliest wrecks on the Atlantic route.",
-         motif_boat),
-    ]
-    for i, (tag, head, body, motif) in enumerate(stories):
-        x = gx + (i % 2) * (cw + gap)
-        y = gy + (i // 2) * (ch + 14)
-        story_box(d, x, y, cw, ch, tag, head, body, motif)
-
-    # ---- In brief ----
-    by = gy + 3 * ch + 2 * 14 + 10
-    rule(d, M, by, X1, 2)
-    d.text((M, by + 8), "IN BRIEF", font=font(SANS_B, 15), fill=RED)
-    d.text((X1 - 330, by + 10), "Drawn with Pillow — figures as reported 3 Dec 2026.",
-           font=font(SANS, 11), fill=GREY)
-    brief = ("Steinmeier begins the first German state visit to Britain in 27 years  •  "
-             "US Supreme Court split on assault-weapons bans  •  Oxford names “slopaganda” "
-             "Word of the Year  •  More Hormuz mine strikes reported  •  Nvidia chief "
-             "grilled over chips in China")
-    para(d, M, by + 30, brief, font(SANS, 14), 952, 18)
-
-    # ---- Markets strip ----
-    my = by + 76
-    d.rectangle([M, my, X1, my + 48], fill=DARKBAND)
-    d.text((M + 12, my + 7),
-           "S&P 500 7,401.26, -0.04% (WED)  •  DOW 51,257.32, +0.63% — SEVENTH STRAIGHT GAIN",
-           font=font(SANS_B, 14), fill=(247, 243, 232))
-    d.text((M + 12, my + 27),
-           "GOLD $3,651.90, +1.43% (WED)  •  BRENT $95.33, +0.57%  •  US 10-YEAR 5.08%",
-           font=font(SANS_B, 14), fill=(247, 243, 232))
-
-    img.save("entry.png", optimize=True)
+    page = Image.new("RGB", (PAGE, PAGE), PAPER)
+    draw = ImageDraw.Draw(page)
+    masthead(draw)
+    lead(draw)
+    stories(draw)
+    briefs(draw)
+    markets(draw)
+    here = os.path.dirname(os.path.abspath(__file__))
+    page.save(os.path.join(here, "entry.png"))
 
 
 if __name__ == "__main__":
